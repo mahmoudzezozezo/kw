@@ -452,6 +452,7 @@
                       <th style="width:40px">#</th>
                       <th><span class="ar-text">التاريخ</span><span class="en-text">Date</span></th>
                       <th><span class="ar-text">القراءة</span><span class="en-text">Reading</span></th>
+                      <th><span class="ar-text">ملاحظات</span><span class="en-text">Notes</span></th>
                       <th style="width:100px"><span class="ar-text">إجراءات</span><span class="en-text">Actions</span></th>
                     </tr>
                   </thead>
@@ -474,6 +475,7 @@
                       <th style="width:40px">#</th>
                       <th><span class="ar-text">الشهر</span><span class="en-text">Month</span></th>
                       <th><span class="ar-text">الفاتورة</span><span class="en-text">Bill</span></th>
+                      <th><span class="ar-text">ملاحظات</span><span class="en-text">Notes</span></th>
                       <th style="width:100px"><span class="ar-text">إجراءات</span><span class="en-text">Actions</span></th>
                     </tr>
                   </thead>
@@ -537,6 +539,10 @@
                 <label for="edit-reading-value"><span class="ar-text">قراءة العداد</span><span class="en-text">Meter Reading</span></label>
                 <input type="number" id="edit-reading-value" class="form-input" step="0.001" min="0" required>
               </div>
+              <div class="form-group">
+                <label for="edit-reading-notes"><span class="ar-text">ملاحظات</span><span class="en-text">Notes</span></label>
+                <input type="text" id="edit-reading-notes" class="form-input" placeholder="Optional">
+              </div>
             </div>
             <div class="modal-footer">
               <button type="button" class="btn" onclick="hideModal('edit-reading-modal')"><span class="ar-text">إلغاء</span><span class="en-text">Cancel</span></button>
@@ -565,6 +571,10 @@
               <div class="form-group">
                 <label for="edit-bill-amount"><span class="ar-text">إجمالي الفاتورة (جنيه)</span><span class="en-text">Total Bill (EGP)</span></label>
                 <input type="number" id="edit-bill-amount" class="form-input" step="0.01" min="0" required>
+              </div>
+              <div class="form-group">
+                <label for="edit-bill-notes"><span class="ar-text">ملاحظات</span><span class="en-text">Notes</span></label>
+                <input type="text" id="edit-bill-notes" class="form-input" placeholder="Optional">
               </div>
             </div>
             <div class="modal-footer">

@@ -59,7 +59,7 @@ async function fetchReadings() {
     const d = doc.data();
     const ts = d.dateTime?.toDate();
     if (ts && !isNaN(ts.getTime()) && typeof d.reading === "number") {
-      data.push({ timestamp: ts, reading: d.reading, docId: doc.id });
+      data.push({ timestamp: ts, reading: d.reading, docId: doc.id, notes: d.notes || "" });
     }
   });
   return data;
@@ -72,7 +72,7 @@ async function fetchBills() {
     const d = doc.data();
     const date = d.date?.toDate();
     if (date && !isNaN(date.getTime()) && typeof d.totalBill === "number") {
-      data.push({ date, cost: d.totalBill, month: date.toISOString().slice(0, 7), docId: doc.id });
+      data.push({ date, cost: d.totalBill, month: date.toISOString().slice(0, 7), docId: doc.id, notes: d.notes || "" });
     }
   });
   return data;
@@ -264,6 +264,10 @@ function goToMainPage(p) {
   if (currentLang === "ar") renderMainTable('ar'); else renderMainTable('en');
 }
 
+function escapeHtml(str) {
+  return String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
 function renderMainTable(lang) {
   const data = currentData;
   if (data.length < 2) return;
@@ -275,8 +279,8 @@ function renderMainTable(lang) {
   const startIdx = Math.max(0, totalPairs - PAG.MAIN_PAGE * PAG.MAIN_PER_PAGE);
 
   const headers = isAr
-    ? ['#','التاريخ والوقت','القراءة','الفارق (س)','المعدل (ك.و/يوم)','التكلفة']
-    : ['#','Date & Time','Reading','Diff (hrs)','Avg (kWh/day)','Est. Cost'];
+    ? ['#','التاريخ والوقت','القراءة','الفارق (س)','المعدل (ك.و/يوم)','التكلفة','ملاحظات']
+    : ['#','Date & Time','Reading','Diff (hrs)','Avg (kWh/day)','Est. Cost','Notes'];
 
   let html = '<div id="main-table-wrap"><table><thead><tr>';
   headers.forEach(h => html += `<th>${h}</th>`);
@@ -290,7 +294,8 @@ function renderMainTable(lang) {
     const avg = usage / (hoursDiff / 24);
     const bd = calculateCostBreakdown(usage);
     const dateStr = row.timestamp.toLocaleString(isAr ? "ar-EG" : "en-US");
-    html += `<tr><td>${num}</td><td>${dateStr}</td><td>${row.reading}</td><td>${hoursDiff.toFixed(1)}</td><td>${avg.toFixed(2)}</td><td>${bd.total.toFixed(2)}${isAr?' جنيه':' EGP'}</td></tr>`;
+    const note = escapeHtml(row.notes || '');
+    html += `<tr><td>${num}</td><td>${dateStr}</td><td>${row.reading}</td><td>${hoursDiff.toFixed(1)}</td><td>${avg.toFixed(2)}</td><td>${bd.total.toFixed(2)}${isAr?' جنيه':' EGP'}</td><td class="notes-cell" title="${note}">${note || '—'}</td></tr>`;
     num++;
   }
   html += `</tbody></table>${renderPagination(PAG.MAIN_PAGE, totalPages, 'changeMainPage', 'goToMainPage', isAr)}</div>`;
@@ -392,7 +397,7 @@ function refreshData() {
 
 function exportData() {
   if (currentData.length === 0) { alert(currentLang === "ar" ? "لا توجد بيانات للتصدير" : "No data to export"); return; }
-  const csv = Papa.unparse(currentData.map((row) => ({ date: row.timestamp.toISOString(), reading: row.reading })));
+  const csv = Papa.unparse(currentData.map((row) => ({ date: row.timestamp.toISOString(), reading: row.reading, notes: row.notes || "" })));
   const blob = new Blob([csv], { type: "text/csv" });
   const url = window.URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -483,7 +488,7 @@ async function loadManageReadings() {
       const d = doc.data();
       const ts = d.dateTime?.toDate();
       if (ts && !isNaN(ts.getTime()) && typeof d.reading === "number") {
-        rows.push({ docId: doc.id, dateTime: ts, reading: d.reading });
+        rows.push({ docId: doc.id, dateTime: ts, reading: d.reading, notes: d.notes || "" });
       }
     });
     const total = rows.length;
@@ -492,21 +497,24 @@ async function loadManageReadings() {
     const start = (PAG.MGR_READ_PAGE - 1) * PAG.MANAGE_PER_PAGE;
     const end = Math.min(start + PAG.MANAGE_PER_PAGE, total);
     const pageRows = rows.slice(start, end);
-    tbody.innerHTML = pageRows.map((r, i) => `
+    tbody.innerHTML = pageRows.map((r, i) => {
+      const note = escapeHtml(r.notes);
+      return `
       <tr>
         <td>${total - start - i}</td>
         <td>${r.dateTime.toLocaleString(currentLang === "ar" ? "ar-EG" : "en-US")}</td>
         <td>${r.reading}</td>
+        <td class="notes-cell" title="${note}">${note || '—'}</td>
         <td class="action-cell">
           <button class="action-btn-xs edit-btn" onclick="editReading('${r.docId}')" title="Edit"><i class="fas fa-pen"></i></button>
           <button class="action-btn-xs delete-btn" onclick="confirmDelete('reading','${r.docId}')" title="Delete"><i class="fas fa-trash"></i></button>
         </td>
-      </tr>
-    `).join("");
+      </tr>`;
+    }).join("");
     document.getElementById("readings-count").textContent = `${start + 1}-${end} of ${total}`;
     if (pagEl) pagEl.outerHTML = buildManagePagination(PAG.MGR_READ_PAGE, totalPages, 'readings');
   } catch (e) {
-    tbody.innerHTML = `<tr><td colspan="4" class="error-cell">Error: ${e.message}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="5" class="error-cell">Error: ${e.message}</td></tr>`;
   }
 }
 
@@ -522,7 +530,7 @@ async function loadManageBills() {
       const d = doc.data();
       const date = d.date?.toDate();
       if (date && !isNaN(date.getTime()) && typeof d.totalBill === "number") {
-        rows.push({ docId: doc.id, date, totalBill: d.totalBill });
+        rows.push({ docId: doc.id, date, totalBill: d.totalBill, notes: d.notes || "" });
       }
     });
     const total = rows.length;
@@ -531,21 +539,24 @@ async function loadManageBills() {
     const start = (PAG.MGR_BILL_PAGE - 1) * PAG.MANAGE_PER_PAGE;
     const end = Math.min(start + PAG.MANAGE_PER_PAGE, total);
     const pageRows = rows.slice(start, end);
-    tbody.innerHTML = pageRows.map((r, i) => `
+    tbody.innerHTML = pageRows.map((r, i) => {
+      const note = escapeHtml(r.notes);
+      return `
       <tr>
         <td>${total - start - i}</td>
         <td>${r.date.toISOString().slice(0, 7)}</td>
         <td>${r.totalBill.toFixed(2)} EGP</td>
+        <td class="notes-cell" title="${note}">${note || '—'}</td>
         <td class="action-cell">
           <button class="action-btn-xs edit-btn" onclick="editBill('${r.docId}')" title="Edit"><i class="fas fa-pen"></i></button>
           <button class="action-btn-xs delete-btn" onclick="confirmDelete('bill','${r.docId}')" title="Delete"><i class="fas fa-trash"></i></button>
         </td>
-      </tr>
-    `).join("");
+      </tr>`;
+    }).join("");
     document.getElementById("bills-count").textContent = `${start + 1}-${end} of ${total}`;
     if (pagEl) pagEl.outerHTML = buildManagePagination(PAG.MGR_BILL_PAGE, totalPages, 'bills');
   } catch (e) {
-    tbody.innerHTML = `<tr><td colspan="4" class="error-cell">Error: ${e.message}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="5" class="error-cell">Error: ${e.message}</td></tr>`;
   }
 }
 
@@ -597,6 +608,7 @@ async function editReading(docId) {
     const local = new Date(ts.getTime() - offset * 60000);
     document.getElementById("edit-reading-date").value = local.toISOString().slice(0, 16);
     document.getElementById("edit-reading-value").value = d.reading;
+    document.getElementById("edit-reading-notes").value = d.notes || "";
     showModal("edit-reading-modal");
   } catch (e) {
     alert("Error: " + e.message);
@@ -608,11 +620,13 @@ async function saveEditReading(event) {
   const docId = document.getElementById("edit-reading-id").value;
   const dateStr = document.getElementById("edit-reading-date").value;
   const reading = parseFloat(document.getElementById("edit-reading-value").value);
+  const notes = document.getElementById("edit-reading-notes").value;
   if (!dateStr || isNaN(reading)) return;
   try {
     await db.collection("readings").doc(docId).update({
       dateTime: firebase.firestore.Timestamp.fromDate(new Date(dateStr)),
-      reading
+      reading,
+      notes: notes || ""
     });
     hideModal("edit-reading-modal");
     loadManageReadings();
@@ -632,6 +646,7 @@ async function editBill(docId) {
     document.getElementById("edit-bill-id").value = docId;
     document.getElementById("edit-bill-month").value = date.toISOString().slice(0, 7);
     document.getElementById("edit-bill-amount").value = d.totalBill;
+    document.getElementById("edit-bill-notes").value = d.notes || "";
     showModal("edit-bill-modal");
   } catch (e) {
     alert("Error: " + e.message);
@@ -643,11 +658,13 @@ async function saveEditBill(event) {
   const docId = document.getElementById("edit-bill-id").value;
   const monthStr = document.getElementById("edit-bill-month").value;
   const amount = parseFloat(document.getElementById("edit-bill-amount").value);
+  const notes = document.getElementById("edit-bill-notes").value;
   if (!monthStr || isNaN(amount)) return;
   try {
     await db.collection("bills").doc(docId).update({
       date: firebase.firestore.Timestamp.fromDate(new Date(monthStr + "-01T00:00:00")),
-      totalBill: amount
+      totalBill: amount,
+      notes: notes || ""
     });
     hideModal("edit-bill-modal");
     loadManageBills();

@@ -1767,6 +1767,15 @@ input[type="datetime-local"]::-webkit-calendar-picker-indicator {
 .manage-table tbody tr:last-child td {
   border-bottom: none;
 }
+
+.notes-cell {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary, #94a3b8);
+  font-size: 0.85em;
+}
 .action-cell {
   white-space: nowrap;
   text-align: center;
