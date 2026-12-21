@@ -275,8 +275,8 @@ function renderMainTable(lang) {
   const totalPairs = data.length - 1;
   const totalPages = Math.ceil(totalPairs / PAG.MAIN_PER_PAGE) || 1;
   PAG.MAIN_PAGE = Math.min(PAG.MAIN_PAGE, totalPages);
-  const endIdx = totalPairs - (PAG.MAIN_PAGE - 1) * PAG.MAIN_PER_PAGE;
-  const startIdx = Math.max(0, totalPairs - PAG.MAIN_PAGE * PAG.MAIN_PER_PAGE);
+  const pageStart = (PAG.MAIN_PAGE - 1) * PAG.MAIN_PER_PAGE; // offset from newest
+  const pageEnd = Math.min(pageStart + PAG.MAIN_PER_PAGE, totalPairs);
 
   const headers = isAr
     ? ['#','التاريخ والوقت','القراءة','الفارق (س)','المعدل (ك.و/يوم)','التكلفة','ملاحظات']
@@ -285,8 +285,8 @@ function renderMainTable(lang) {
   let html = '<div id="main-table-wrap"><table><thead><tr>';
   headers.forEach(h => html += `<th>${h}</th>`);
   html += '</tr></thead><tbody>';
-  let num = startIdx + 1;
-  for (let i = startIdx; i < endIdx; i++) {
+  for (let k = 0; k < (pageEnd - pageStart); k++) {
+    const i = (totalPairs - 1) - (pageStart + k);
     const row = data[i], next = data[i + 1];
     if (!next) continue;
     const hoursDiff = (next.timestamp - row.timestamp) / (1000 * 60 * 60);
@@ -295,8 +295,8 @@ function renderMainTable(lang) {
     const bd = calculateCostBreakdown(usage);
     const dateStr = row.timestamp.toLocaleString(isAr ? "ar-EG" : "en-US");
     const note = escapeHtml(row.notes || '');
+    const num = i + 1;
     html += `<tr><td>${num}</td><td>${dateStr}</td><td>${row.reading}</td><td>${hoursDiff.toFixed(1)}</td><td>${avg.toFixed(2)}</td><td>${bd.total.toFixed(2)}${isAr?' جنيه':' EGP'}</td><td class="notes-cell" title="${note}">${note || '—'}</td></tr>`;
-    num++;
   }
   html += `</tbody></table>${renderPagination(PAG.MAIN_PAGE, totalPages, 'changeMainPage', 'goToMainPage', isAr)}</div>`;
 
@@ -397,7 +397,7 @@ function refreshData() {
 
 function exportData() {
   if (currentData.length === 0) { alert(currentLang === "ar" ? "لا توجد بيانات للتصدير" : "No data to export"); return; }
-  const csv = Papa.unparse(currentData.map((row) => ({ date: row.timestamp.toISOString(), reading: row.reading, notes: row.notes || "" })));
+  const csv = Papa.unparse([...currentData].reverse().map((row) => ({ date: row.timestamp.toISOString(), reading: row.reading, notes: row.notes || "" })));
   const blob = new Blob([csv], { type: "text/csv" });
   const url = window.URL.createObjectURL(blob);
   const a = document.createElement("a");
