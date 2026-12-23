@@ -1,3 +1,15 @@
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const ESTIMATED_RATE = 2.74; // EGP per kWh used by calculateCostBreakdown
+const CREDIT_BURN_WINDOW_DAYS = 14;
+const CREDIT_LOW_DAYS = 5;
+const CREDIT_CRITICAL_DAYS = 2;
+const CREDIT_LOW_AMOUNT = 50;
+const CREDIT_CRITICAL_AMOUNT = 20;
+const CREDIT_BUFFER_DAYS = 7;
+
+let currentCreditInfo = null;
+let creditChart = null;
+
 function calculateCostBreakdown(kWh) {
   if (kWh <= 0) {
     return {
@@ -8,7 +20,7 @@ function calculateCostBreakdown(kWh) {
     };
   }
 
-  const consumptionCost = kWh * 2.74;
+  const consumptionCost = kWh * ESTIMATED_RATE;
   const serviceFee = 0;
   const total = consumptionCost + serviceFee;
 
@@ -39,8 +51,8 @@ function getCategoryEn(kWh) {
   return "Tier 7";
 }
 
-function logAr(line) { document.getElementById("terminal-ar").textContent += "\n" + line; }
-function logEn(line) { document.getElementById("terminal-en").textContent += "\n" + line; }
+function logAr(line) { document.getElementById("terminal-ar").appendChild(document.createTextNode("\n" + line)); }
+function logEn(line) { document.getElementById("terminal-en").appendChild(document.createTextNode("\n" + line)); }
 
 function displayAveragePerDayAr(data) {
   PAG.MAIN_PAGE = 1;
@@ -59,7 +71,13 @@ async function fetchReadings() {
     const d = doc.data();
     const ts = d.dateTime?.toDate();
     if (ts && !isNaN(ts.getTime()) && typeof d.reading === "number") {
-      data.push({ timestamp: ts, reading: d.reading, docId: doc.id, notes: d.notes || "" });
+      data.push({
+        timestamp: ts,
+        reading: d.reading,
+        remainingCredit: typeof d.remainingCredit === "number" ? d.remainingCredit : null,
+        docId: doc.id,
+        notes: d.notes || ""
+      });
     }
   });
   return data;
@@ -111,7 +129,12 @@ async function loadData(lang) {
     }
     const result = processElecData(readings);
     if (result.error) {
-      (isAr ? logAr : logEn)("> ❌ Not enough data or invalid data.");
+      (isAr ? logAr : logEn)("> ⚠️ " + (isAr
+        ? "تعذّر حساب ملخص آخر 30 يوماً — تحقق من أن القراءات تزيد مع الوقت"
+        : "Could not compute the 30-day summary — check that readings increase over time"));
+      currentData = readings;
+      (isAr ? displayAveragePerDayAr : displayAveragePerDayEn)(readings);
+      renderCreditInsights(readings);
       hideLoading();
       return;
     }
@@ -141,6 +164,17 @@ async function loadData(lang) {
       logEn(`🔧 Service fee: ${breakdown.serviceFee.toFixed(2)} EGP`);
       logEn(`💰 Estimated total bill: ${breakdown.total.toFixed(2)} EGP`);
       logEn(`📈 Billing tier: ${category}`);
+    }
+    const creditInfo = renderCreditInsights(data);
+    if (creditInfo?.latestCredit) {
+      const bal = creditInfo.latestCredit.remainingCredit.toFixed(2);
+      if (isAr) {
+        logAr(`💳 الرصيد المتبقي: ${bal} جنيه`);
+        if (creditInfo.daysLeft !== null) logAr(`⏳ الأيام المتبقية بالرصيد: ~${Math.max(0, creditInfo.daysLeft).toFixed(1)} يوم`);
+      } else {
+        logEn(`💳 Remaining Credit: ${bal} EGP`);
+        if (creditInfo.daysLeft !== null) logEn(`⏳ Days of credit left: ~${Math.max(0, creditInfo.daysLeft).toFixed(1)} days`);
+      }
     }
     currentData = data;
     (isAr ? displayAveragePerDayAr : displayAveragePerDayEn)(data);
@@ -279,8 +313,8 @@ function renderMainTable(lang) {
   const pageEnd = Math.min(pageStart + PAG.MAIN_PER_PAGE, totalPairs);
 
   const headers = isAr
-    ? ['#','التاريخ والوقت','القراءة','الفارق (س)','المعدل (ك.و/يوم)','التكلفة','ملاحظات']
-    : ['#','Date & Time','Reading','Diff (hrs)','Avg (kWh/day)','Est. Cost','Notes'];
+    ? ['#','التاريخ والوقت','القراءة','الفارق (س)','المعدل (ك.و/يوم)','التكلفة','الرصيد المتبقي (جنيه)','ملاحظات']
+    : ['#','Date & Time','Reading','Diff (hrs)','Avg (kWh/day)','Est. Cost','Remaining Credit (EGP)','Notes'];
 
   let html = '<div id="main-table-wrap"><table><thead><tr>';
   headers.forEach(h => html += `<th>${h}</th>`);
@@ -290,13 +324,17 @@ function renderMainTable(lang) {
     const row = data[i], next = data[i + 1];
     if (!next) continue;
     const hoursDiff = (next.timestamp - row.timestamp) / (1000 * 60 * 60);
+    if (hoursDiff <= 0) continue;
     const usage = next.reading - row.reading;
     const avg = usage / (hoursDiff / 24);
     const bd = calculateCostBreakdown(usage);
     const dateStr = row.timestamp.toLocaleString(isAr ? "ar-EG" : "en-US");
     const note = escapeHtml(row.notes || '');
+    const credit = typeof row.remainingCredit === 'number'
+      ? `${row.remainingCredit.toFixed(2)}${isAr ? ' جنيه' : ' EGP'}`
+      : '—';
     const num = i + 1;
-    html += `<tr><td>${num}</td><td>${dateStr}</td><td>${row.reading}</td><td>${hoursDiff.toFixed(1)}</td><td>${avg.toFixed(2)}</td><td>${bd.total.toFixed(2)}${isAr?' جنيه':' EGP'}</td><td class="notes-cell" title="${note}">${note || '—'}</td></tr>`;
+    html += `<tr><td>${num}</td><td>${dateStr}</td><td>${row.reading}</td><td>${hoursDiff.toFixed(1)}</td><td>${avg.toFixed(2)}</td><td>${bd.total.toFixed(2)}${isAr?' جنيه':' EGP'}</td><td class="credit-cell">${credit}</td><td class="notes-cell" title="${note}">${note || '—'}</td></tr>`;
   }
   html += `</tbody></table>${renderPagination(PAG.MAIN_PAGE, totalPages, 'changeMainPage', 'goToMainPage', isAr)}</div>`;
 
@@ -368,6 +406,260 @@ function updateProjectionsDisplay() {
   }
 }
 
+// ── Meter Credit Analytics ───────────────────────────────────────────────────
+function analyzeMeterCredit(data, monthsPeriod = 12) {
+  const now = new Date();
+  const creditPoints = data.filter(r => typeof r.remainingCredit === "number");
+  const latestCredit = creditPoints.length ? creditPoints[creditPoints.length - 1] : null;
+
+  // Clean intervals: credit strictly decreased (no recharge in between)
+  const clean = [];
+  for (let i = 0; i < data.length - 1; i++) {
+    const prev = data[i], next = data[i + 1];
+    if (typeof prev.remainingCredit !== "number" || typeof next.remainingCredit !== "number") continue;
+    const days = (next.timestamp - prev.timestamp) / MS_PER_DAY;
+    if (days <= 0) continue;
+    const spent = prev.remainingCredit - next.remainingCredit;
+    if (spent > 0) clean.push({ timestamp: next.timestamp, spent, usage: next.reading - prev.reading, days });
+  }
+
+  // Daily credit burn from a recent window, falling back to the last few intervals
+  const burnCutoff = now.getTime() - CREDIT_BURN_WINDOW_DAYS * MS_PER_DAY;
+  let burnIntervals = clean.filter(c => c.timestamp.getTime() >= burnCutoff);
+  if (!burnIntervals.length) burnIntervals = clean.slice(-5);
+  const burnDays = burnIntervals.reduce((s, c) => s + c.days, 0);
+  const burnSpent = burnIntervals.reduce((s, c) => s + c.spent, 0);
+  const dailyBurn = burnDays > 0 ? burnSpent / burnDays : null;
+
+  // Effective EGP/kWh rate from recent clean intervals
+  const rateCutoff = now.getTime() - 30 * MS_PER_DAY;
+  let rateIntervals = clean.filter(c => c.timestamp.getTime() >= rateCutoff && c.usage > 0);
+  if (!rateIntervals.length) rateIntervals = clean.filter(c => c.usage > 0).slice(-10);
+  const rateUsage = rateIntervals.reduce((s, c) => s + c.usage, 0);
+  const rateSpent = rateIntervals.reduce((s, c) => s + c.spent, 0);
+  const effectiveRate = rateUsage > 0 ? rateSpent / rateUsage : null;
+
+  // Recharges: credit increased between two readings
+  const topups = [];
+  const topupRate = effectiveRate || ESTIMATED_RATE;
+  for (let i = 0; i < data.length - 1; i++) {
+    const prev = data[i], next = data[i + 1];
+    if (typeof prev.remainingCredit !== "number" || typeof next.remainingCredit !== "number") continue;
+    const increase = next.remainingCredit - prev.remainingCredit;
+    if (increase <= 0) continue;
+    const usage = Math.max(0, next.reading - prev.reading);
+    topups.push({ timestamp: next.timestamp, amount: increase + usage * topupRate });
+  }
+  const recentTopups = topups.filter(t => t.timestamp.getTime() >= now.getTime() - 30 * MS_PER_DAY);
+
+  const daysSinceLatest = latestCredit ? (now.getTime() - latestCredit.timestamp.getTime()) / MS_PER_DAY : 0;
+  const daysLeft = latestCredit && dailyBurn && dailyBurn > 0
+    ? latestCredit.remainingCredit / dailyBurn - daysSinceLatest
+    : null;
+
+  let status = "unknown";
+  if (daysLeft !== null && latestCredit) {
+    if (daysLeft < CREDIT_CRITICAL_DAYS || latestCredit.remainingCredit <= CREDIT_CRITICAL_AMOUNT) status = "critical";
+    else if (daysLeft < CREDIT_LOW_DAYS || latestCredit.remainingCredit < CREDIT_LOW_AMOUNT) status = "warning";
+    else status = "ok";
+  }
+
+  const currentBalance = latestCredit ? latestCredit.remainingCredit : 0;
+  const usedRate = effectiveRate || ESTIMATED_RATE;
+  const projectedMonthlySpend = (latestCredit && currentSummary.avgPerDay) ? currentSummary.avgPerDay * 30 * usedRate : null;
+  const bufferDailyBurn = dailyBurn || (currentSummary.avgPerDay ? currentSummary.avgPerDay * usedRate / 30 : null);
+  const recommendedTopUp = (projectedMonthlySpend !== null && bufferDailyBurn)
+    ? Math.max(0, projectedMonthlySpend + bufferDailyBurn * CREDIT_BUFFER_DAYS - currentBalance)
+    : null;
+  const projectedEndBalance = projectedMonthlySpend !== null ? currentBalance - projectedMonthlySpend : null;
+
+  const chartCutoff = now.getTime() - monthsPeriod * 30 * MS_PER_DAY;
+  const series = creditPoints
+    .filter(p => p.timestamp.getTime() >= chartCutoff)
+    .map((p, idx, arr) => ({
+      timestamp: p.timestamp,
+      credit: p.remainingCredit,
+      isTopUp: idx > 0 && arr[idx - 1].remainingCredit < p.remainingCredit
+    }));
+
+  return {
+    latestCredit, dailyBurn, burnSamples: burnIntervals.length, effectiveRate,
+    rateSamples: rateIntervals.length, daysLeft, daysSinceLatest, status,
+    topups, recentTopups, recommendedTopUp, projectedEndBalance, series
+  };
+}
+
+function renderCreditInsights(data) {
+  const period = parseInt(el("chart-period")?.value || "12");
+  currentCreditInfo = analyzeMeterCredit(data, period);
+  updateCreditDisplay();
+  return currentCreditInfo;
+}
+
+function updateCreditDisplay() {
+  const info = currentCreditInfo;
+  const isAr = currentLang === "ar";
+  const unit = isAr ? " جنيه" : " EGP";
+  const fmt = (v, digits = 2) => Number(v).toFixed(digits);
+  const setText = (id, text) => { const e = el(id); if (e) e.textContent = text; };
+  const statusClass = info && info.status !== "unknown" ? info.status : "";
+
+  // Summary card metric + alert banner
+  setText("remaining-credit", info?.latestCredit ? fmt(info.latestCredit.remainingCredit) : "--");
+  const metric = el("remaining-credit-metric");
+  if (metric) metric.className = "metric " + statusClass;
+
+  const alertEl = el("credit-alert");
+  if (alertEl) {
+    if (info && (info.status === "critical" || info.status === "warning")) {
+      const days = info.daysLeft === null ? null : Math.max(0, Math.ceil(info.daysLeft));
+      alertEl.className = "credit-alert " + info.status;
+      alertEl.style.display = "inline-flex";
+      if (info.status === "critical") {
+        const criticalMsg = isAr
+          ? (info.daysLeft !== null && info.daysLeft <= 0
+            ? 'نفد الرصيد — اشحن العداد الآن'
+            : (days !== null ? `الرصيد يكفي ${days} يوم أو أقل — اشحن الآن` : 'الرصيد منخفض جداً — اشحن الآن'))
+          : (info.daysLeft !== null && info.daysLeft <= 0
+            ? 'Credit exhausted — recharge the meter now'
+            : (days !== null ? `Credit lasts ${days} day(s) or less — recharge now` : 'Credit critically low — recharge now'));
+        alertEl.innerHTML = `<i class="fas fa-exclamation-triangle"></i><span>${criticalMsg}</span>`;
+      } else {
+        alertEl.innerHTML = isAr
+          ? `<i class="fas fa-bell"></i><span>${days !== null ? `الرصيد يكفي نحو ${days} أيام — فكّر في الشحن` : 'الرصيد منخفض — فكّر في الشحن'}</span>`
+          : `<i class="fas fa-bell"></i><span>${days !== null ? `About ${days} day(s) of credit left — consider recharging` : 'Credit is low — consider recharging'}</span>`;
+      }
+    } else if (info && info.status === "ok") {
+      alertEl.className = "credit-alert ok";
+      alertEl.style.display = "inline-flex";
+      alertEl.innerHTML = isAr
+        ? '<i class="fas fa-check-circle"></i><span>الرصيد آمن</span>'
+        : '<i class="fas fa-check-circle"></i><span>Credit healthy</span>';
+    } else {
+      alertEl.style.display = "none";
+    }
+  }
+
+  // Days left
+  setText("credit-days-left", info && info.daysLeft !== null
+    ? (info.daysLeft > 30 ? ">30" : fmt(Math.max(0, info.daysLeft), 1))
+    : "--");
+  setText("credit-days-note", info?.latestCredit
+    ? (isAr ? `آخر تحديث منذ ${fmt(info.daysSinceLatest, 1)} يوم` : `Last reading ${fmt(info.daysSinceLatest, 1)} day(s) ago`)
+    : (isAr ? "أضف قراءات بالرصيد لحساب الأيام" : "Add readings with credit to calculate"));
+  const daysStat = el("credit-days-stat");
+  if (daysStat) daysStat.className = "metric credit-stat " + statusClass;
+
+  // Daily burn
+  setText("credit-daily-burn", info?.dailyBurn ? fmt(info.dailyBurn) : "--");
+  setText("credit-burn-note", info?.dailyBurn
+    ? (isAr ? `متوسط آخر ${info.burnSamples} فترة` : `Avg of last ${info.burnSamples} interval(s)`)
+    : (isAr ? "يحتاج قراءتين بالرصيد على الأقل" : "Needs at least 2 readings with credit"));
+
+  // Effective rate vs estimate
+  setText("credit-effective-rate", info?.effectiveRate ? fmt(info.effectiveRate) : "--");
+  setText("credit-rate-note", info?.effectiveRate
+    ? (() => {
+        const diff = info.effectiveRate - ESTIMATED_RATE;
+        const pct = (diff / ESTIMATED_RATE) * 100;
+        return isAr
+          ? `مقارنة بالتقديري ${ESTIMATED_RATE} (${diff >= 0 ? '+' : ''}${fmt(pct, 1)}%)`
+          : `vs ${ESTIMATED_RATE} estimate (${diff >= 0 ? '+' : ''}${fmt(pct, 1)}%)`;
+      })()
+    : (isAr ? "لا توجد فترات استهلاك صافية كافية" : "Not enough clean spent intervals"));
+
+  // Suggested next-month top-up
+  setText("credit-recommended-topup", info?.recommendedTopUp !== null && info?.recommendedTopUp !== undefined
+    ? fmt(info.recommendedTopUp, 0) + unit : "--");
+  setText("credit-topup-note", info?.projectedEndBalance !== null && info?.projectedEndBalance !== undefined
+    ? (isAr
+      ? `الرصيد المتوقع نهاية الشهر: ${fmt(info.projectedEndBalance)}${unit}`
+      : `Projected end-of-month balance: ${fmt(info.projectedEndBalance)}${unit}`)
+    : (isAr ? "أضف قراءة بالرصيد لحساب الشحن المقترح" : "Add a reading with credit to calculate"));
+
+  // Top-up history
+  const allTopups = info?.topups || [];
+  const recent = info?.recentTopups || [];
+  const total30 = recent.reduce((s, t) => s + t.amount, 0);
+  const totalAll = allTopups.reduce((s, t) => s + t.amount, 0);
+  const summaryEl = el("topup-summary");
+  if (summaryEl) {
+    summaryEl.innerHTML = info?.latestCredit
+      ? (isAr
+        ? `${recent.length} شحنة خلال 30 يوماً بإجمالي ${fmt(total30)}${unit} · الإجمالي الكلي ${fmt(totalAll)}${unit}`
+        : `${recent.length} recharge(s) in last 30 days totaling ${fmt(total30)}${unit} · All-time ${fmt(totalAll)}${unit}`)
+      : (isAr ? "لا توجد بيانات رصيد بعد" : "No credit data yet");
+  }
+  const listEl = el("topup-list");
+  if (listEl) {
+    const items = allTopups.slice(-6).reverse();
+    listEl.innerHTML = items.length
+      ? items.map(t => `<li class="topup-item"><span>${t.timestamp.toLocaleString(isAr ? "ar-EG" : "en-US")}</span><span class="topup-amount">+${fmt(t.amount)}${unit}</span></li>`).join("")
+      : `<li class="topup-empty">${isAr ? "لم يتم اكتشاف شحنات من بيانات الرصيد" : "No recharges detected from credit data"}</li>`;
+  }
+
+  renderCreditChart(info, isAr);
+}
+
+function renderCreditChart(info, isAr) {
+  const canvas = el("credit-chart");
+  const container = el("credit-chart-container");
+  const empty = el("credit-chart-empty");
+  if (!canvas) return;
+  if (creditChart) { creditChart.destroy(); creditChart = null; }
+  const series = info?.series || [];
+  if (!series.length) {
+    if (canvas) canvas.style.display = "none";
+    if (empty) empty.style.display = "block";
+    return;
+  }
+  if (canvas) canvas.style.display = "block";
+  if (empty) empty.style.display = "none";
+
+  creditChart = new Chart(canvas.getContext("2d"), {
+    type: "line",
+    data: {
+      labels: series.map(p => p.timestamp.toLocaleDateString(isAr ? "ar-EG" : "en-US")),
+      datasets: [{
+        label: isAr ? "الرصيد المتبقي (جنيه)" : "Remaining Credit (EGP)",
+        data: series.map(p => p.credit),
+        borderColor: "#10b981",
+        backgroundColor: "rgba(16,185,129,0.12)",
+        tension: 0.25,
+        fill: true,
+        pointRadius: series.map(p => p.isTopUp ? 6 : 2.5),
+        pointBackgroundColor: series.map(p => p.isTopUp ? "#f59e0b" : "#10b981"),
+        pointBorderColor: "#ffffff",
+        pointBorderWidth: 1,
+        pointHoverRadius: 7,
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: "#1e293b", titleColor: "#f1f5f9", bodyColor: "#94a3b8",
+          borderColor: "#10b981", borderWidth: 1, cornerRadius: 8,
+          callbacks: {
+            label: (c) => ` ${c.parsed.y.toFixed(2)} ${isAr ? "جنيه" : "EGP"}${series[c.dataIndex]?.isTopUp ? (isAr ? " (شحن)" : " (top-up)") : ""}`
+          }
+        }
+      },
+      scales: {
+        x: { ticks: { color: "#94a3b8", maxTicksLimit: 8 }, grid: { color: "#334155", drawBorder: false }, border: { display: false } },
+        y: {
+          beginAtZero: true,
+          ticks: { color: "#94a3b8", callback: (v) => v.toFixed(0) + (isAr ? " ج" : " EGP") },
+          grid: { color: "#334155", drawBorder: false }, border: { display: false }
+        },
+      }
+    }
+  });
+}
+
 const langSwitchBtn = document.getElementById("lang-switch");
 const contentEn = document.getElementById("content-en");
 const contentAr = document.getElementById("content-ar");
@@ -379,13 +671,13 @@ langSwitchBtn.addEventListener("click", () => {
     langSwitchBtn.innerHTML = `<i class="fas fa-language"></i><span>التبديل إلى العربية / Switch to Arabic</span>`;
     document.documentElement.lang = "en"; document.documentElement.dir = "ltr";
     if (!contentEn.dataset.loaded || contentEn.dataset.loaded === "false") { showLoading(); loadEnglishData(); contentEn.dataset.loaded = "true"; }
-    else { updateProjectionsDisplay(); hideLoading(); }
+    else { updateProjectionsDisplay(); updateCreditDisplay(); hideLoading(); }
   } else {
     currentLang = "ar"; body.className = "lang-ar";
     langSwitchBtn.innerHTML = `<i class="fas fa-language"></i><span>Switch to English / التبديل إلى الإنجليزية</span>`;
     document.documentElement.lang = "ar"; document.documentElement.dir = "rtl";
     if (!contentAr.dataset.loaded || contentAr.dataset.loaded === "false") { showLoading(); loadArabicData(); contentAr.dataset.loaded = "true"; }
-    else { updateProjectionsDisplay(); hideLoading(); }
+    else { updateProjectionsDisplay(); updateCreditDisplay(); hideLoading(); }
   }
 });
 
@@ -397,7 +689,12 @@ function refreshData() {
 
 function exportData() {
   if (currentData.length === 0) { alert(currentLang === "ar" ? "لا توجد بيانات للتصدير" : "No data to export"); return; }
-  const csv = Papa.unparse([...currentData].reverse().map((row) => ({ date: row.timestamp.toISOString(), reading: row.reading, notes: row.notes || "" })));
+  const csv = Papa.unparse([...currentData].reverse().map((row) => ({
+    date: row.timestamp.toISOString(),
+    reading: row.reading,
+    remainingCredit: typeof row.remainingCredit === "number" ? row.remainingCredit : "",
+    notes: row.notes || ""
+  })));
   const blob = new Blob([csv], { type: "text/csv" });
   const url = window.URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -414,7 +711,10 @@ function closeModal(button) {
 function toggleFilters() { document.getElementById("search-input").focus(); }
 
 document.getElementById("chart-period")?.addEventListener("change", function () {
-  if (currentData.length > 0) displayRollingCostChartEn(currentData, parseInt(this.value));
+  if (currentData.length > 0) {
+    displayRollingCostChartEn(currentData, parseInt(this.value));
+    renderCreditInsights(currentData);
+  }
 });
 
 // ── Password Protection ──────────────────────────────────────────────────────
@@ -488,7 +788,13 @@ async function loadManageReadings() {
       const d = doc.data();
       const ts = d.dateTime?.toDate();
       if (ts && !isNaN(ts.getTime()) && typeof d.reading === "number") {
-        rows.push({ docId: doc.id, dateTime: ts, reading: d.reading, notes: d.notes || "" });
+        rows.push({
+          docId: doc.id,
+          dateTime: ts,
+          reading: d.reading,
+          remainingCredit: typeof d.remainingCredit === "number" ? d.remainingCredit : null,
+          notes: d.notes || ""
+        });
       }
     });
     const total = rows.length;
@@ -499,11 +805,15 @@ async function loadManageReadings() {
     const pageRows = rows.slice(start, end);
     tbody.innerHTML = pageRows.map((r, i) => {
       const note = escapeHtml(r.notes);
+      const credit = typeof r.remainingCredit === "number"
+        ? `${r.remainingCredit.toFixed(2)} ${currentLang === "ar" ? "جنيه" : "EGP"}`
+        : '—';
       return `
       <tr>
         <td>${total - start - i}</td>
         <td>${r.dateTime.toLocaleString(currentLang === "ar" ? "ar-EG" : "en-US")}</td>
         <td>${r.reading}</td>
+        <td class="credit-cell">${credit}</td>
         <td class="notes-cell" title="${note}">${note || '—'}</td>
         <td class="action-cell">
           <button class="action-btn-xs edit-btn" onclick="editReading('${r.docId}')" title="Edit"><i class="fas fa-pen"></i></button>
@@ -514,7 +824,7 @@ async function loadManageReadings() {
     document.getElementById("readings-count").textContent = `${start + 1}-${end} of ${total}`;
     if (pagEl) pagEl.outerHTML = buildManagePagination(PAG.MGR_READ_PAGE, totalPages, 'readings');
   } catch (e) {
-    tbody.innerHTML = `<tr><td colspan="5" class="error-cell">Error: ${e.message}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="6" class="error-cell">Error: ${e.message}</td></tr>`;
   }
 }
 
@@ -608,6 +918,8 @@ async function editReading(docId) {
     const local = new Date(ts.getTime() - offset * 60000);
     document.getElementById("edit-reading-date").value = local.toISOString().slice(0, 16);
     document.getElementById("edit-reading-value").value = d.reading;
+    const editCreditEl = document.getElementById("edit-reading-credit");
+    if (editCreditEl) editCreditEl.value = typeof d.remainingCredit === "number" ? d.remainingCredit : "";
     document.getElementById("edit-reading-notes").value = d.notes || "";
     showModal("edit-reading-modal");
   } catch (e) {
@@ -620,12 +932,19 @@ async function saveEditReading(event) {
   const docId = document.getElementById("edit-reading-id").value;
   const dateStr = document.getElementById("edit-reading-date").value;
   const reading = parseFloat(document.getElementById("edit-reading-value").value);
+  const creditStr = document.getElementById("edit-reading-credit")?.value || "";
+  const remainingCredit = creditStr === "" ? null : parseFloat(creditStr);
   const notes = document.getElementById("edit-reading-notes").value;
   if (!dateStr || isNaN(reading)) return;
+  if (creditStr !== "" && (isNaN(remainingCredit) || remainingCredit < 0)) {
+    alert(currentLang === "ar" ? "يرجى إدخال رصيد صحيح" : "Please enter a valid remaining credit");
+    return;
+  }
   try {
     await db.collection("readings").doc(docId).update({
       dateTime: firebase.firestore.Timestamp.fromDate(new Date(dateStr)),
       reading,
+      remainingCredit,
       notes: notes || ""
     });
     hideModal("edit-reading-modal");
@@ -744,7 +1063,18 @@ async function submitReading(event) {
 
   const dateTimeStr = document.getElementById('reading-date').value
   const reading = parseFloat(document.getElementById('reading-value').value)
+  const creditStr = document.getElementById('reading-credit')?.value || ''
+  const remainingCredit = creditStr === '' ? null : parseFloat(creditStr)
   const notes = document.getElementById('reading-notes').value
+
+  if (creditStr !== '' && (isNaN(remainingCredit) || remainingCredit < 0)) {
+    statusEl.className = 'form-status error'
+    statusEl.textContent = currentLang === 'ar'
+      ? '❌ يرجى إدخال رصيد صحيح'
+      : '❌ Please enter a valid remaining credit'
+    statusEl.style.display = 'block'
+    return
+  }
 
   statusEl.style.display = 'none'
   statusEl.className = 'form-status'
@@ -755,6 +1085,7 @@ async function submitReading(event) {
     await db.collection('readings').add({
       dateTime: firebase.firestore.Timestamp.fromDate(new Date(dateTimeStr)),
       reading,
+      remainingCredit,
       notes: notes || '',
       createdAt: firebase.firestore.FieldValue.serverTimestamp(),
     })

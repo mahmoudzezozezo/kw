@@ -78,6 +78,13 @@
                   <span class="en-text">Tier</span>
                 </div>
               </div>
+              <div class="metric" id="remaining-credit-metric">
+                <div class="metric-value" id="remaining-credit">--</div>
+                <div class="metric-label">
+                  <span class="ar-text">الرصيد المتبقي (جنيه)</span>
+                  <span class="en-text">Remaining Credit (EGP)</span>
+                </div>
+              </div>
             </div>
 
             <!-- Bill Breakdown -->
@@ -225,6 +232,81 @@
         </div>
       </div>
 
+      <!-- Meter Credit Section -->
+      <div class="credit-section">
+        <div class="card credit-card">
+          <div class="card-header">
+            <h3>
+              <i class="fas fa-wallet"></i>
+              <span class="ar-text">رصيد العداد والشحن</span>
+              <span class="en-text">Meter Credit &amp; Recharges</span>
+            </h3>
+            <div id="credit-alert" class="credit-alert" style="display:none"></div>
+          </div>
+          <div class="card-content">
+            <div class="credit-metrics">
+              <div class="metric credit-stat" id="credit-days-stat">
+                <div class="metric-value" id="credit-days-left">--</div>
+                <div class="metric-label">
+                  <span class="ar-text">أيام متبقية</span>
+                  <span class="en-text">Days Left</span>
+                </div>
+                <div class="metric-sub" id="credit-days-note"></div>
+              </div>
+              <div class="metric credit-stat">
+                <div class="metric-value" id="credit-daily-burn">--</div>
+                <div class="metric-label">
+                  <span class="ar-text">الاستهلاك اليومي من الرصيد</span>
+                  <span class="en-text">Daily Credit Burn</span>
+                </div>
+                <div class="metric-sub" id="credit-burn-note"></div>
+              </div>
+              <div class="metric credit-stat">
+                <div class="metric-value" id="credit-effective-rate">--</div>
+                <div class="metric-label">
+                  <span class="ar-text">سعر الكيلو الفعلي</span>
+                  <span class="en-text">Actual Rate (EGP/kWh)</span>
+                </div>
+                <div class="metric-sub" id="credit-rate-note"></div>
+              </div>
+              <div class="metric credit-stat">
+                <div class="metric-value" id="credit-recommended-topup">--</div>
+                <div class="metric-label">
+                  <span class="ar-text">الشحن المقترح للشهر القادم</span>
+                  <span class="en-text">Suggested Next-Month Top-up</span>
+                </div>
+                <div class="metric-sub" id="credit-topup-note"></div>
+              </div>
+            </div>
+            <div class="credit-details">
+              <div class="credit-block">
+                <h4><i class="fas fa-plus-circle"></i> <span class="ar-text">سجل الشحن</span><span class="en-text">Top-up History</span></h4>
+                <div id="topup-summary" class="credit-subsummary"></div>
+                <ul id="topup-list" class="topup-list"></ul>
+                <p class="credit-hint">
+                  <span class="ar-text">تُقدّر قيمة الشحن من فرق الرصيد بين القراءات مع الاستهلاك بينها.</span>
+                  <span class="en-text">Top-up amounts are estimated from balance increases plus usage between readings.</span>
+                </p>
+              </div>
+              <div class="credit-block">
+                <h4><i class="fas fa-chart-line"></i> <span class="ar-text">منحنى الرصيد المتبقي</span><span class="en-text">Remaining Credit Trend</span></h4>
+                <div id="credit-chart-container" class="credit-chart-container">
+                  <canvas id="credit-chart"></canvas>
+                  <p id="credit-chart-empty" class="topup-empty" style="display:none">
+                    <span class="ar-text">أضف قراءات تحتوي على الرصيد المتبقي لعرض المنحنى.</span>
+                    <span class="en-text">Add readings with remaining credit to display the trend.</span>
+                  </p>
+                </div>
+                <p class="credit-hint">
+                  <span class="ar-text">الارتفاع الحاد في المنحنى يشير إلى شحن الرصيد.</span>
+                  <span class="en-text">Sharp rises in the line indicate a credit recharge.</span>
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- Charts Section -->
       <div class="charts-section">
         <div class="card chart-card">
@@ -311,6 +393,13 @@
                   <span class="en-text">Meter Reading (kWh)</span>
                 </label>
                 <input type="number" id="reading-value" name="reading" class="form-input" step="0.001" min="0" required placeholder="e.g. 1234.567">
+              </div>
+              <div class="form-group">
+                <label for="reading-credit">
+                  <span class="ar-text">الرصيد المتبقي في العداد (جنيه)</span>
+                  <span class="en-text">Remaining Meter Credit (EGP)</span>
+                </label>
+                <input type="number" id="reading-credit" name="remaining_credit" class="form-input" step="0.01" min="0" placeholder="e.g. 150.00 (Optional)">
               </div>
               <div class="form-group">
                 <label for="reading-notes">
@@ -452,6 +541,7 @@
                       <th style="width:40px">#</th>
                       <th><span class="ar-text">التاريخ</span><span class="en-text">Date</span></th>
                       <th><span class="ar-text">القراءة</span><span class="en-text">Reading</span></th>
+                      <th><span class="ar-text">الرصيد المتبقي (جنيه)</span><span class="en-text">Remaining Credit (EGP)</span></th>
                       <th><span class="ar-text">ملاحظات</span><span class="en-text">Notes</span></th>
                       <th style="width:100px"><span class="ar-text">إجراءات</span><span class="en-text">Actions</span></th>
                     </tr>
@@ -538,6 +628,10 @@
               <div class="form-group">
                 <label for="edit-reading-value"><span class="ar-text">قراءة العداد</span><span class="en-text">Meter Reading</span></label>
                 <input type="number" id="edit-reading-value" class="form-input" step="0.001" min="0" required>
+              </div>
+              <div class="form-group">
+                <label for="edit-reading-credit"><span class="ar-text">الرصيد المتبقي في العداد (جنيه)</span><span class="en-text">Remaining Meter Credit (EGP)</span></label>
+                <input type="number" id="edit-reading-credit" class="form-input" step="0.01" min="0" placeholder="Optional">
               </div>
               <div class="form-group">
                 <label for="edit-reading-notes"><span class="ar-text">ملاحظات</span><span class="en-text">Notes</span></label>
